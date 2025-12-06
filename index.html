@@ -1,0 +1,289 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width,initial-scale=1" />
+<title>PlanMaster</title>
+<style>
+  body{font-family:sans-serif;margin:0;padding:0;background:#f0f0f0;color:#000;transition:0.5s}
+  header{text-align:center;padding:15px;font-size:28px;font-weight:bold;background:#4a90e2;color:#fff}
+  .container{padding:15px;overflow-x:auto}
+  table{border-collapse:collapse;width:100%;min-width:700px}
+  th,td{border:1px solid #aaa;padding:8px;text-align:center;min-width:80px;overflow:hidden;white-space:nowrap;text-overflow:ellipsis;border-radius:5px;transition:all 0.2s}
+  th{background:#4a90e2;color:#fff}
+  td{background:#e0e0e0;cursor:grab}
+  td:hover{transform:scale(1.03);box-shadow:0 2px 8px rgba(0,0,0,0.12)}
+  .mini-calendar{display:flex;flex-wrap:wrap;justify-content:space-around;margin:10px 0}
+  .mini-calendar div{flex:1 0 12%;text-align:center;padding:6px;margin:3px;background:#ddd;border-radius:6px;cursor:default;transition:0.2s}
+  .mini-calendar .filled{border:2px solid #4a90e2;background:#4a90e2;color:#fff;cursor:pointer}
+  button{padding:8px 12px;margin:5px;border:none;border-radius:6px;cursor:pointer;background:#4a90e2;color:#fff}
+  button:hover{background:#357ABD}
+  .dark-mode{background:#121212;color:#fff}
+  .dark-mode th{background:#222}
+  .dark-mode td{background:#333}
+  .dark-mode .mini-calendar div{background:#444;color:#fff}
+  footer{padding:10px;text-align:center}
+</style>
+</head>
+<body>
+<header>PlanMaster 📚</header>
+<div class="container">
+  <div class="mini-calendar" id="miniCalendar"></div>
+
+  <div style="display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-bottom:10px">
+    <input id="activityInput" placeholder="Activity" style="flex:1;min-width:160px;padding:8px;border-radius:6px;border:1px solid #ccc" />
+    <select id="typeSelect" style="padding:8px;border-radius:6px;border:1px solid #ccc">
+      <option value="study">📚 Study</option>
+      <option value="play">🏏 Play</option>
+      <option value="meal">🍔 Meal</option>
+      <option value="sleep">💤 Sleep</option>
+      <option value="other">⭐ Other</option>
+    </select>
+    <select id="daySelect" style="padding:8px;border-radius:6px;border:1px solid #ccc">
+      <option>Monday</option><option>Tuesday</option><option>Wednesday</option>
+      <option>Thursday</option><option>Friday</option><option>Saturday</option><option>Sunday</option>
+    </select>
+    <select id="timeSelect" style="padding:8px;border-radius:6px;border:1px solid #ccc">
+      <option>6-7AM</option><option>7-8AM</option><option>8-9AM</option>
+      <option>9-10AM</option><option>10-11AM</option><option>11-12PM</option>
+      <option>12-1PM</option><option>1-2PM</option><option>2-3PM</option>
+      <option>3-4PM</option><option>4-5PM</option><option>5-6PM</option>
+      <option>6-7PM</option><option>7-8PM</option><option>8-9PM</option><option>9-10PM</option>
+    </select>
+
+    <div style="display:flex;gap:6px">
+      <button onclick="addActivity()">Add Activity</button>
+      <button onclick="toggleDarkMode()">🌙 Dark Mode</button>
+      <button onclick="notifyAllToday()">🔔 Notify Today</button>
+    </div>
+  </div>
+
+  <table id="timetable" aria-label="Weekly timetable">
+    <thead>
+      <tr><th>Time</th><th>Monday</th><th>Tuesday</th><th>Wednesday</th>
+      <th>Thursday</th><th>Friday</th><th>Saturday</th><th>Sunday</th></tr>
+    </thead>
+    <tbody></tbody>
+  </table>
+</div>
+
+<footer>Created by Dhairya Chauhan</footer>
+
+<script>
+/* ===== PlanMaster final — corrupted-data deletions + safe drag/drop ===== */
+
+const days = ["Monday","Tuesday","Wednesday","Thursday","Friday","Saturday","Sunday"];
+const times = ["6-7AM","7-8AM","8-9AM","9-10AM","10-11AM","11-12PM","12-1PM","1-2PM","2-3PM","3-4PM","4-5PM","5-6PM","6-7PM","7-8PM","8-9PM","9-10PM"];
+const colors = { "study":"#ffb347","play":"#00bfff","meal":"#ffd700","sleep":"#9370db","other":"#32cd32" };
+
+let activities = JSON.parse(localStorage.getItem("planmaster") || "{}");
+
+/* ---------- CLEAN corrupted saved data (DELETE corrupted entries) ---------- */
+for (const k of Object.keys(activities)) {
+  const v = activities[k];
+  // Delete entries that are missing or invalid
+  if (!v || typeof v !== "object" || !v.activity || typeof v.activity !== "string" || v.activity.trim()==="") {
+    delete activities[k];
+    continue;
+  }
+  // If type is missing or invalid string 'undefined' — treat as corrupted and delete
+  if (!v.type || typeof v.type !== "string" || v.type === "undefined" || !colors[v.type]) {
+    delete activities[k];
+  }
+}
+/* save cleaned data immediately (prevents old bad data reappearing) */
+localStorage.setItem("planmaster", JSON.stringify(activities));
+
+
+/* ---------- build table structure ---------- */
+function buildTable(){
+  const tbody = document.getElementById("timetable").tBodies[0];
+  tbody.innerHTML = "";
+  for (let i=0;i<times.length;i++){
+    const tr = document.createElement("tr");
+    const tdTime = document.createElement("td");
+    tdTime.textContent = times[i];
+    tr.appendChild(tdTime);
+    for (const day of days){
+      const td = document.createElement("td");
+      td.dataset.key = day + "-" + i;
+      tr.appendChild(td);
+    }
+    tbody.appendChild(tr);
+  }
+}
+buildTable();
+
+
+/* ---------- render mini-calendar (clickable only for filled days) ---------- */
+function renderCalendar(){
+  const mini = document.getElementById("miniCalendar");
+  mini.innerHTML = "";
+  for (const day of days){
+    const count = Object.keys(activities).filter(k => k.startsWith(day)).length;
+    const div = document.createElement("div");
+    div.textContent = day;
+    if (count > 0){
+      div.classList.add("filled");
+      div.onclick = ()=> scrollToDay(day);
+    }
+    mini.appendChild(div);
+  }
+}
+
+/* scroll to first filled cell of a day (if any) */
+function scrollToDay(day){
+  const tbody = document.getElementById("timetable").tBodies[0];
+  for (let r=0;r<tbody.rows.length;r++){
+    const cell = tbody.rows[r].querySelector(`td[data-key^='${day}-']`);
+    if (!cell) continue;
+    // find first row index with an activity for that day
+    const key = cell.dataset.key;
+    if (activities[key]){
+      cell.scrollIntoView({behavior:"smooth", block:"center", inline:"center"});
+      cell.style.outline = "3px solid #ff8c00";
+      setTimeout(()=> cell.style.outline = "", 1600);
+      return;
+    }
+  }
+  // fallback: scroll to top-left of that day's column (first time row)
+  const first = document.querySelector(`td[data-key='${day}-0']`);
+  if(first) first.scrollIntoView({behavior:"smooth", block:"center", inline:"center"});
+}
+
+
+/* ---------- save + render helper ---------- */
+function saveAndRender(){
+  localStorage.setItem("planmaster", JSON.stringify(activities));
+  renderTable();
+  renderCalendar();
+}
+
+
+/* ---------- add activity (safe: ensures valid type & non-empty text) ---------- */
+function addActivity(){
+  const textEl = document.getElementById("activityInput");
+  const text = (textEl.value || "").trim();
+  if (!text) { textEl.focus(); return; }
+
+  let type = document.getElementById("typeSelect").value;
+  if (!type || !colors[type]) type = "other"; // safe default
+
+  const day = document.getElementById("daySelect").value;
+  const time = document.getElementById("timeSelect").value;
+  const row = times.indexOf(time);
+  if (row < 0) return;
+
+  activities[day + "-" + row] = { activity: text, type: type };
+  textEl.value = "";
+  saveAndRender();
+}
+
+
+/* ---------- render table (ensures no undefined display) ---------- */
+function renderTable(){
+  const tbody = document.getElementById("timetable").tBodies[0];
+  for (let r=0;r<tbody.rows.length;r++){
+    for (let c=1;c<tbody.rows[r].cells.length;c++){
+      const cell = tbody.rows[r].cells[c];
+      const key = cell.dataset.key;
+      cell.innerHTML = "";
+      if (activities[key]){
+        const item = activities[key];
+        // defensive check: if corrupted, delete
+        if (!item || !item.activity || typeof item.activity !== "string"){
+          delete activities[key];
+          continue;
+        }
+        if (!item.type || !colors[item.type]) { delete activities[key]; continue; }
+
+        const emoji = item.type==="study" ? "📚" :
+                      item.type==="play"  ? "🏏" :
+                      item.type==="meal"  ? "🍔" :
+                      item.type==="sleep" ? "💤" : "⭐";
+
+        const span = document.createElement("span");
+        span.textContent = emoji + " " + item.activity;
+        cell.appendChild(span);
+        cell.style.background = colors[item.type];
+        cell.draggable = true;
+
+        // right-click removes the activity
+        cell.oncontextmenu = e => {
+          e.preventDefault();
+          delete activities[key];
+          saveAndRender();
+        };
+      } else {
+        cell.style.background = "#e0e0e0";
+        cell.draggable = false;
+        cell.oncontextmenu = null;
+      }
+
+      setupDrag(cell);
+    }
+  }
+}
+
+
+/* ---------- drag & drop (desktop + mobile) with safety checks ---------- */
+function setupDrag(cell){
+  // desktop drag
+  cell.ondragstart = e => {
+    e.dataTransfer.setData("text", cell.dataset.key);
+    cell.classList.add("dragging");
+  };
+  cell.ondragend = () => cell.classList.remove("dragging");
+  cell.ondragover = e => e.preventDefault();
+
+  cell.ondrop = e => {
+    e.preventDefault();
+    const fromKey = e.dataTransfer.getData("text");
+    const toKey = cell.dataset.key;
+    // DO NOTHING if source is empty/corrupted
+    if (!activities[fromKey] || !activities[fromKey].activity) return;
+    // move (safe copy)
+    activities[toKey] = { ...activities[fromKey] };
+    delete activities[fromKey];
+    saveAndRender();
+  };
+
+  // touch (mobile) drag
+  let touchData = null;
+  cell.ontouchstart = e => {
+    touchData = { key: cell.dataset.key, activity: activities[cell.dataset.key] ? { ...activities[cell.dataset.key] } : null };
+  };
+  cell.ontouchend = e => {
+    if (!touchData || !touchData.activity || !touchData.activity.activity) { touchData = null; return; }
+    const touch = e.changedTouches[0];
+    const target = document.elementFromPoint(touch.clientX, touch.clientY);
+    if (target && target.dataset && target.dataset.key){
+      const toKey = target.dataset.key;
+      activities[toKey] = { ...touchData.activity };
+      delete activities[touchData.key];
+      saveAndRender();
+    }
+    touchData = null;
+  };
+}
+
+
+/* ---------- misc features ---------- */
+function toggleDarkMode(){ document.body.classList.toggle("dark-mode"); }
+
+if ("Notification" in window) Notification.requestPermission();
+
+function notifyTask(name){
+  if (Notification.permission === "granted") new Notification("PlanMaster Reminder", { body: `Time for: ${name}` });
+}
+function notifyAllToday(){
+  const today = ["Sunday","Monday","Tuesday","Wednesday","Thursday","Friday","Saturday"][ new Date().getDay() ];
+  for (const k in activities) if (k.startsWith(today)) notifyTask(activities[k].activity);
+}
+
+/* initial render */
+renderTable();
+renderCalendar();
+</script>
+</body>
+</html>
